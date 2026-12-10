@@ -8,11 +8,14 @@ const HELP = `Scan Sanity datasets for leaked secrets. Results stay on this mach
 
 Usage:
   dataset-secret-scanner-cli --project <id> [--dataset <name>...]
+  dataset-secret-scanner-cli --project <id> --dataset <name> --anonymous
   dataset-secret-scanner-cli --file <export.tar.gz|data.ndjson>...
 
 Options:
   -p, --project <id>     Project to scan through the Sanity export API
   -d, --dataset <name>   Dataset to scan (repeatable). Default: every dataset in the project
+      --anonymous        Scan without a token, seeing only what anyone on the internet can read
+                         (published documents in public datasets). Requires --dataset
   -f, --file <path>      Scan a local \`sanity dataset export\` file instead (repeatable, no network)
       --verify           Check whether found secrets are live by calling each provider's API.
                          Off by default: it sends the secret to that provider, and Sanity
@@ -28,7 +31,7 @@ Exit codes: 0 no findings, 1 findings, 2 error.
 
 interface Target {
   label: string
-  dataset?: string
+  anonymous?: boolean
   lines: () => AsyncGenerator<string>
 }
 
@@ -47,6 +50,7 @@ async function main(): Promise<number> {
       dataset: {type: 'string', short: 'd', multiple: true},
       file: {type: 'string', short: 'f', multiple: true},
       verify: {type: 'boolean', default: false},
+      anonymous: {type: 'boolean', default: false},
       json: {type: 'boolean', default: false},
       help: {type: 'boolean', short: 'h'},
       version: {type: 'boolean'},
@@ -67,11 +71,24 @@ async function main(): Promise<number> {
 
   if (values.project) {
     const projectId = values.project
-    const token = resolveToken()
-    if (!token) throw new Error('No token found. Set SANITY_AUTH_TOKEN or run `npx sanity login`.')
-    const datasets = values.dataset?.length ? values.dataset : await listDatasets(projectId, token)
-    for (const dataset of datasets) {
-      targets.push({label: `${projectId}/${dataset}`, lines: () => exportLines(projectId, dataset, token)})
+    if (values.anonymous) {
+      // Listing datasets always needs a token.
+      if (!values.dataset?.length) throw new Error('--anonymous needs --dataset: listing datasets requires a token.')
+      for (const dataset of values.dataset) {
+        targets.push({label: `${projectId}/${dataset} (anonymous)`, anonymous: true, lines: () => exportLines(projectId, dataset)})
+      }
+    } else {
+      const token = resolveToken()
+      if (!token) {
+        throw new Error(
+          'No token found. Set SANITY_AUTH_TOKEN or run `npx sanity login`, ' +
+            'or use --anonymous --dataset <name> to scan what is publicly readable.',
+        )
+      }
+      const datasets = values.dataset?.length ? values.dataset : await listDatasets(projectId, token)
+      for (const dataset of datasets) {
+        targets.push({label: `${projectId}/${dataset}`, lines: () => exportLines(projectId, dataset, token)})
+      }
     }
   }
 
@@ -93,6 +110,9 @@ async function main(): Promise<number> {
     }
     result.findings.sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity])
     log(`  ${result.documents} documents, ${result.findings.length} findings`)
+    if (target.anonymous && result.documents === 0) {
+      log('  Nothing is readable without a token: the dataset is private or empty.')
+    }
     results.push(result)
   }
 
