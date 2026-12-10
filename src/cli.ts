@@ -4,7 +4,7 @@ import {parseArgs} from 'node:util'
 import {scanDocument, verifyFindings, type Finding} from './scanner.js'
 import {exportLines, fileLines, listDatasets, resolveToken} from './sources.js'
 
-const HELP = `Scan Sanity datasets for leaked secrets. Results stay on this machine.
+const HELP = `Scan Sanity datasets for leaked secrets. Findings are printed here and never stored.
 
 Usage:
   dataset-secret-scanner-cli --project <id> [--dataset <name>...]
@@ -17,9 +17,11 @@ Options:
       --anonymous        Scan without a token, seeing only what anyone on the internet can read
                          (published documents in public datasets). Requires --dataset
   -f, --file <path>      Scan a local \`sanity dataset export\` file instead (repeatable, no network)
-      --verify           Check whether found secrets are live by calling each provider's API.
-                         Off by default: it sends the secret to that provider, and Sanity
-                         token checks appear in your project's request logs
+      --verify           Check whether found secrets are live by sending each one to its provider's
+                         API (Sanity, GitHub, Stripe, AWS and others). On by default in project mode,
+                         off for --file and --anonymous. Sanity token checks appear in the project's
+                         request logs
+      --no-verify        Skip live checks
       --json             Print findings as JSON
   -h, --help             Show this help
 
@@ -32,6 +34,7 @@ Exit codes: 0 no findings, 1 findings, 2 error.
 interface Target {
   label: string
   anonymous?: boolean
+  local?: boolean
   lines: () => AsyncGenerator<string>
 }
 
@@ -39,9 +42,21 @@ interface Result {
   label: string
   documents: number
   findings: Finding[]
+  verified: boolean
 }
 
 const SEVERITY_ORDER = {critical: 0, high: 1, medium: 2, low: 3}
+// Live secrets first: they are the ones to act on now.
+const STATUS_ORDER = {verified: 0, error: 1, skipped: 2, invalid: 3}
+
+function statusLabel(f: Finding): string {
+  switch (f.verified) {
+    case 'verified': return f.verificationDetails ? `YES: ${f.verificationDetails}` : 'YES'
+    case 'invalid': return 'no (revoked or invalid)'
+    case 'error': return 'unknown (check failed)'
+    default: return f.ruleId.startsWith('aws-') ? 'not checked (needs both AWS keys in one document)' : 'not checked (no live check for this type)'
+  }
+}
 
 async function main(): Promise<number> {
   const {values} = parseArgs({
@@ -49,7 +64,8 @@ async function main(): Promise<number> {
       project: {type: 'string', short: 'p'},
       dataset: {type: 'string', short: 'd', multiple: true},
       file: {type: 'string', short: 'f', multiple: true},
-      verify: {type: 'boolean', default: false},
+      verify: {type: 'boolean'},
+      'no-verify': {type: 'boolean'},
       anonymous: {type: 'boolean', default: false},
       json: {type: 'boolean', default: false},
       help: {type: 'boolean', short: 'h'},
@@ -66,8 +82,9 @@ async function main(): Promise<number> {
     console.log(HELP)
     return values.help ? 0 : 2
   }
+  if (values.verify && values['no-verify']) throw new Error('Use either --verify or --no-verify, not both.')
 
-  const targets: Target[] = (values.file ?? []).map((path) => ({label: path, lines: () => fileLines(path)}))
+  const targets: Target[] = (values.file ?? []).map((path) => ({label: path, local: true, lines: () => fileLines(path)}))
 
   if (values.project) {
     const projectId = values.project
@@ -92,10 +109,15 @@ async function main(): Promise<number> {
     }
   }
 
+  // Local files promise no network, and anonymous scans can cover data you do not own,
+  // so both only send secrets to providers when asked to.
+  const verifyFor = (t: Target) =>
+    values['no-verify'] ? false : values.verify ? true : !(t.local || t.anonymous)
   const results: Result[] = []
   for (const target of targets) {
     log(`Scanning ${target.label}...`)
-    const result: Result = {label: target.label, documents: 0, findings: []}
+    const verify = verifyFor(target)
+    const result: Result = {label: target.label, documents: 0, findings: [], verified: verify}
     for await (const line of target.lines()) {
       let doc: Record<string, unknown>
       try {
@@ -105,10 +127,12 @@ async function main(): Promise<number> {
       }
       result.documents++
       const findings = scanDocument(doc)
-      if (findings.length && values.verify) await verifyFindings(findings)
+      if (findings.length && verify) await verifyFindings(findings)
       result.findings.push(...findings)
     }
-    result.findings.sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity])
+    result.findings.sort(
+      (a, b) => STATUS_ORDER[a.verified] - STATUS_ORDER[b.verified] || SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity],
+    )
     log(`  ${result.documents} documents, ${result.findings.length} findings`)
     if (target.anonymous && result.documents === 0) {
       log('  Nothing is readable without a token: the dataset is private or empty.')
@@ -117,7 +141,7 @@ async function main(): Promise<number> {
   }
 
   if (values.json) printJson(results)
-  else printTable(results, values.verify)
+  else printTable(results)
 
   return results.some((r) => r.findings.length) ? 1 : 0
 }
@@ -136,26 +160,43 @@ function printJson(results: Result[]): void {
   console.log(JSON.stringify(out, null, 2))
 }
 
-function printTable(results: Result[], verified: boolean): void {
-  const columns = ['SEVERITY', 'RULE', 'DOCUMENT', 'FIELD', 'VALUE', ...(verified ? ['STATUS'] : [])]
+function printTable(results: Result[]): void {
   let total = 0
-  for (const {label, findings} of results) {
+  for (const {label, findings, verified} of results) {
     if (!findings.length) continue
     total += findings.length
+    const columns = ['SEVERITY', 'LOOKS LIKE', 'DOCUMENT ID', 'FIELD', 'MASKED VALUE', ...(verified ? ['LIVE?'] : [])]
     const rows = findings.map((f) => [
       f.severity, f.ruleName, f.documentId, f.fieldPath, f.maskedValue,
-      ...(verified ? [f.verificationDetails ? `${f.verified}: ${f.verificationDetails}` : f.verified] : []),
+      ...(verified ? [statusLabel(f)] : []),
     ])
     const widths = columns.map((c, i) => Math.max(c.length, ...rows.map((r) => r[i].length)))
     const fmt = (row: string[]) => row.map((cell, i) => cell.padEnd(widths[i])).join('  ').trimEnd()
     console.log(`\n${label}\n${fmt(columns)}\n${rows.map(fmt).join('\n')}`)
   }
 
-  console.log(`\n${total} finding(s) in ${results.length} source(s).`)
-  if (results.some((r) => r.findings.some((f) => f.ruleId.startsWith('sanity-')))) {
+  const verified = results.some((r) => r.verified && r.findings.length)
+  const all = results.flatMap((r) => r.findings)
+  const live = all.filter((f) => f.verified === 'verified')
+  console.log(`\n${total} finding(s) in ${results.length} source(s)${verified ? `, ${live.length} confirmed live` : ''}.`)
+  if (total) {
     console.log(
-      '\nSanity tokens found. Revoke them in Manage (API > Tokens) and create replacements.\n' +
+      '\nEach row is a value that looks like a secret, and the document and field it is in.\n' +
+        (verified ? 'LIVE? shows whether the provider still accepts it. Live ones are listed first.\n' : '') +
+        'Open the document to check the rest: pattern matches can be false positives.',
+    )
+  }
+  const sanity = all.filter((f) => f.ruleId.startsWith('sanity-'))
+  const liveSanity = sanity.filter((f) => f.verified === 'verified')
+  if (liveSanity.length) {
+    console.log(
+      `\n${liveSanity.length} live Sanity token(s). Revoke them now in Manage (API > Tokens) and create replacements.\n` +
         'Deleting a token from the document is not enough: earlier revisions stay in document history.',
+    )
+  } else if (sanity.length) {
+    console.log(
+      '\nSanity tokens found' + (sanity.every((f) => f.verified !== 'skipped') ? ', none live.' : '.') +
+        ' Make sure each one is revoked in Manage (API > Tokens), then remove it from the document.',
     )
   }
 }

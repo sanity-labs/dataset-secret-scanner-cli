@@ -4,6 +4,7 @@ import {execFileSync, spawnSync} from 'node:child_process'
 import {mkdtempSync, mkdirSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
+import {pathToFileURL} from 'node:url'
 
 const cli = new URL('../dist/cli.js', import.meta.url).pathname
 const robot = 'sk' + 'a1B2c3D4e5'.repeat(18).slice(0, 178)
@@ -25,7 +26,7 @@ function fixture() {
 for (const kind of ['ndjson', 'archive']) {
   test(`--file scans ${kind} exports and never prints the raw token`, () => {
     const path = fixture()[kind]
-    const res = spawnSync('node', [cli, '--file', path, '--json'], {encoding: 'utf8'})
+    const res = spawnSync('node', [cli, '--file', path, '--json', '--no-verify'], {encoding: 'utf8'})
     assert.equal(res.status, 1, res.stderr)
     assert.ok(!res.stdout.includes(robot))
     const [result] = JSON.parse(res.stdout)
@@ -36,10 +37,35 @@ for (const kind of ['ndjson', 'archive']) {
   })
 }
 
+// Fails any provider call, so a status of 'error' means the scanner tried the network.
+function noNetwork() {
+  const preload = join(mkdtempSync(join(tmpdir(), 'scanner-')), 'no-network.mjs')
+  writeFileSync(preload, "globalThis.fetch = async () => { throw new Error('network') }\n")
+  return pathToFileURL(preload).href
+}
+
+test('--file makes no live checks unless --verify is passed', () => {
+  const {archive} = fixture()
+  const preload = noNetwork()
+  const statuses = (args) => {
+    const res = spawnSync('node', ['--import', preload, cli, '--file', archive, '--json', ...args], {encoding: 'utf8'})
+    assert.equal(res.status, 1, res.stderr)
+    return JSON.parse(res.stdout)[0].findings.map((f) => f.verified)
+  }
+  assert.deepEqual(statuses([]), ['skipped'])
+  assert.deepEqual(statuses(['--verify']), ['error'])
+})
+
+test('--verify and --no-verify together is an error', () => {
+  const res = spawnSync('node', [cli, '--file', fixture().ndjson, '--verify', '--no-verify'], {encoding: 'utf8'})
+  assert.equal(res.status, 2)
+  assert.match(res.stderr, /either --verify or --no-verify/)
+})
+
 test('exits 0 when clean and 2 without arguments', () => {
   const dir = mkdtempSync(join(tmpdir(), 'scanner-'))
   writeFileSync(join(dir, 'data.ndjson'), JSON.stringify({_id: 'a', _type: 'post', title: 'hello world'}) + '\n')
-  assert.equal(spawnSync('node', [cli, '--file', join(dir, 'data.ndjson')]).status, 0)
+  assert.equal(spawnSync('node', [cli, '--file', join(dir, 'data.ndjson'), '--no-verify']).status, 0)
   assert.equal(spawnSync('node', [cli]).status, 2)
 })
 

@@ -84,7 +84,9 @@ function walk(value: unknown, path: string, results: ExtractedString[]): void {
 // ============================================================
 
 export const rules: DetectionRule[] = [
-  {id: 'aws-access-key', name: 'AWS Access Key ID', pattern: /(?:A3T[A-Z0-9]|AKIA|AGPA|AIDA|AROA|AIPA|ANPA|ANVA|ASIA)[A-Z0-9]{16}/, severity: 'critical'},
+  // Only AKIA (long-term) and ASIA (temporary) are access keys; AIDA, AROA and similar are
+  // non-secret user and role IDs. Boundaries keep matches out of base64 blobs.
+  {id: 'aws-access-key', name: 'AWS Access Key ID', pattern: /(?<![A-Za-z0-9+/])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9+/])/, severity: 'critical'},
   {id: 'aws-secret-key', name: 'AWS Secret Access Key', pattern: /(?:aws_secret_access_key|AWS_SECRET_ACCESS_KEY|aws_secret)\s*[=:]\s*['"]?([A-Za-z0-9/+=]{40})['"]?/i, severity: 'critical'},
   {id: 'stripe-live-secret', name: 'Stripe Live Secret Key', pattern: /sk_live_[0-9a-zA-Z]{24,99}/, severity: 'critical'},
   {id: 'stripe-live-restricted', name: 'Stripe Live Restricted Key', pattern: /rk_live_[0-9a-zA-Z]{24,99}/, severity: 'high'},
@@ -92,21 +94,22 @@ export const rules: DetectionRule[] = [
   {id: 'github-oauth', name: 'GitHub OAuth Access Token', pattern: /gho_[a-zA-Z0-9]{36}/, severity: 'high'},
   {id: 'github-app-token', name: 'GitHub App Token', pattern: /(?:ghu|ghs|ghr)_[a-zA-Z0-9]{36}/, severity: 'high'},
   {id: 'github-fine-grained-pat', name: 'GitHub Fine-Grained PAT', pattern: /github_pat_[a-zA-Z0-9]{22}_[a-zA-Z0-9]{59}/, severity: 'high'},
-  {id: 'slack-token', name: 'Slack Token', pattern: /xox[abposr]-[\w-]{10,}/, severity: 'high'},
+  {id: 'slack-token', name: 'Slack Token', pattern: /(?<![A-Za-z0-9])xox[abeprs]-\d+-[0-9A-Za-z-]{10,}/, severity: 'high'},
   {id: 'slack-webhook', name: 'Slack Webhook URL', pattern: /https:\/\/hooks\.slack\.com\/services\/T[A-Z0-9]+\/B[A-Z0-9]+\/[a-zA-Z0-9]+/, severity: 'high'},
-  {id: 'gcp-api-key', name: 'GCP API Key', pattern: /AIza[0-9A-Za-z\-_]{35}/, severity: 'high'},
+  {id: 'gcp-api-key', name: 'GCP API Key', pattern: /(?<![A-Za-z0-9+/_-])AIza[0-9A-Za-z_-]{35}(?![A-Za-z0-9+/_-])/, severity: 'high'},
   {id: 'gcp-service-account', name: 'GCP Service Account Key', pattern: /"type"\s*:\s*"service_account"/, severity: 'critical'},
   {id: 'private-key', name: 'Private Key', pattern: /-----BEGIN\s(?:[A-Z]+\s)?PRIVATE KEY-----/, severity: 'critical'},
   {id: 'mongodb-uri', name: 'MongoDB Connection String', pattern: /mongodb(?:\+srv)?:\/\/[^\s'"]{10,}/, severity: 'critical'},
-  {id: 'postgresql-uri', name: 'PostgreSQL Connection String', pattern: /postgresql:\/\/[^\s'"]{10,}/, severity: 'critical'},
+  {id: 'postgresql-uri', name: 'PostgreSQL Connection String', pattern: /postgres(?:ql)?:\/\/[^\s'"]{10,}/, severity: 'critical'},
   {id: 'mysql-uri', name: 'MySQL Connection String', pattern: /mysql:\/\/[^\s'"]{10,}/, severity: 'critical'},
   // Robot tokens are exactly 180 alphanumeric chars. No leading boundary, so tokens
   // glued to text (`%3Dsk...`, a literal `\nsk...`) still match.
   {id: 'sanity-robot-token', name: 'Sanity Robot Token', pattern: /sk[a-zA-Z0-9]{178}(?![a-zA-Z0-9])/, severity: 'critical'},
   {id: 'sanity-user-token', name: 'Sanity User Token', pattern: /\bsk[a-zA-Z0-9]{78,79}\b/, severity: 'critical'},
   {id: 'sanity-3p-token', name: 'Sanity Third-Party Token', pattern: /\b3sk[a-zA-Z0-9]{78}\b/, severity: 'high'},
-  {id: 'openai-key', name: 'OpenAI API Key', pattern: /sk-[a-zA-Z0-9_-]{20,}/, severity: 'high'},
-  {id: 'anthropic-key', name: 'Anthropic API Key', pattern: /sk-ant-[a-zA-Z0-9_-]{20,}/, severity: 'high'},
+  // OpenAI keys embed T3BlbkFJ (base64 of "OpenAI"), which keeps slugs like `risk-management-...` out.
+  {id: 'openai-key', name: 'OpenAI API Key', pattern: /(?<![A-Za-z0-9_-])sk-(?:(?:proj|svcacct|admin)-)?[A-Za-z0-9_-]{20,}T3BlbkFJ[A-Za-z0-9_-]{20,}/, severity: 'high'},
+  {id: 'anthropic-key', name: 'Anthropic API Key', pattern: /(?<![A-Za-z0-9_-])sk-ant-(?:api|admin)\d{2}-[A-Za-z0-9_-]{80,}/, severity: 'high'},
   {id: 'sendgrid-key', name: 'SendGrid API Key', pattern: /SG\.[a-zA-Z0-9_-]{22}\.[a-zA-Z0-9_-]{43}/, severity: 'high'},
   {id: 'mailgun-key', name: 'Mailgun API Key', pattern: /key-[0-9a-zA-Z]{32}/, severity: 'medium'},
   {id: 'twilio-key', name: 'Twilio API Key', pattern: /SK[0-9a-fA-F]{32}/, severity: 'medium'},
@@ -144,20 +147,23 @@ type Verifier = (secret: string) => Promise<{status: VerificationStatus; details
 
 const verifiers = new Map<string, Verifier>()
 
+// A provider that never answers would otherwise stall the whole scan.
+const VERIFY_TIMEOUT_MS = 10_000
+
 const sanityVerify: Verifier = async (s) => {
-  try { const r = await fetch('https://api.sanity.io/v2021-06-07/users/me', {headers: {Authorization: `Bearer ${s}`}}); if (r.status === 200) { const d = await r.json() as any; return {status: 'verified', details: `Active (${d.name || d.email || 'unknown user'})`} } return r.status === 401 ? {status: 'invalid'} : {status: 'error'} } catch { return {status: 'error'} }
+  try { const r = await fetch('https://api.sanity.io/v2021-06-07/users/me', {signal: AbortSignal.timeout(VERIFY_TIMEOUT_MS), headers: {Authorization: `Bearer ${s}`}}); if (r.status === 200) { const d = await r.json() as any; return {status: 'verified', details: `Active (${d.name || d.email || 'unknown user'})`} } return r.status === 401 ? {status: 'invalid'} : {status: 'error'} } catch { return {status: 'error'} }
 }
 verifiers.set('sanity-robot-token', sanityVerify)
 verifiers.set('sanity-user-token', sanityVerify)
 verifiers.set('sanity-3p-token', sanityVerify)
 
 verifiers.set('stripe-live-secret', async (s) => {
-  try { const r = await fetch('https://api.stripe.com/v1/charges?limit=1', {headers: {Authorization: `Bearer ${s}`}}); return (r.status === 200 || r.status === 403) ? {status: 'verified', details: 'Active Stripe key'} : r.status === 401 ? {status: 'invalid', details: 'Revoked'} : {status: 'error', details: `${r.status}`} } catch { return {status: 'error'} }
+  try { const r = await fetch('https://api.stripe.com/v1/charges?limit=1', {signal: AbortSignal.timeout(VERIFY_TIMEOUT_MS), headers: {Authorization: `Bearer ${s}`}}); return (r.status === 200 || r.status === 403) ? {status: 'verified', details: 'Active Stripe key'} : r.status === 401 ? {status: 'invalid', details: 'Revoked'} : {status: 'error', details: `${r.status}`} } catch { return {status: 'error'} }
 })
 verifiers.set('stripe-live-restricted', verifiers.get('stripe-live-secret')!)
 
 const ghVerify: Verifier = async (s) => {
-  try { const r = await fetch('https://api.github.com/user', {headers: {Authorization: `Bearer ${s}`, 'User-Agent': 'sanity-scanner'}}); if (r.status === 200) { const d = await r.json() as any; return {status: 'verified', details: `Active (${d.login})`} } return r.status === 401 ? {status: 'invalid'} : {status: 'error'} } catch { return {status: 'error'} }
+  try { const r = await fetch('https://api.github.com/user', {signal: AbortSignal.timeout(VERIFY_TIMEOUT_MS), headers: {Authorization: `Bearer ${s}`, 'User-Agent': 'sanity-scanner'}}); if (r.status === 200) { const d = await r.json() as any; return {status: 'verified', details: `Active (${d.login})`} } return r.status === 401 ? {status: 'invalid'} : {status: 'error'} } catch { return {status: 'error'} }
 }
 verifiers.set('github-pat', ghVerify)
 verifiers.set('github-oauth', ghVerify)
@@ -165,19 +171,19 @@ verifiers.set('github-app-token', ghVerify)
 verifiers.set('github-fine-grained-pat', ghVerify)
 
 verifiers.set('slack-token', async (s) => {
-  try { const r = await fetch('https://slack.com/api/auth.test', {headers: {Authorization: `Bearer ${s}`}}); if (r.status === 200) { const d = await r.json() as any; return d.ok ? {status: 'verified', details: `Active (${d.team})`} : {status: 'invalid', details: d.error} } return {status: 'error'} } catch { return {status: 'error'} }
+  try { const r = await fetch('https://slack.com/api/auth.test', {signal: AbortSignal.timeout(VERIFY_TIMEOUT_MS), headers: {Authorization: `Bearer ${s}`}}); if (r.status === 200) { const d = await r.json() as any; return d.ok ? {status: 'verified', details: `Active (${d.team})`} : {status: 'invalid', details: d.error} } return {status: 'error'} } catch { return {status: 'error'} }
 })
 
 verifiers.set('openai-key', async (s) => {
-  try { const r = await fetch('https://api.openai.com/v1/models', {headers: {Authorization: `Bearer ${s}`}}); return (r.status === 200 || r.status === 429) ? {status: 'verified', details: 'Active OpenAI key'} : r.status === 401 ? {status: 'invalid'} : {status: 'error'} } catch { return {status: 'error'} }
+  try { const r = await fetch('https://api.openai.com/v1/models', {signal: AbortSignal.timeout(VERIFY_TIMEOUT_MS), headers: {Authorization: `Bearer ${s}`}}); return (r.status === 200 || r.status === 429) ? {status: 'verified', details: 'Active OpenAI key'} : r.status === 401 ? {status: 'invalid'} : {status: 'error'} } catch { return {status: 'error'} }
 })
 
 verifiers.set('anthropic-key', async (s) => {
-  try { const r = await fetch('https://api.anthropic.com/v1/models', {headers: {'x-api-key': s, 'anthropic-version': '2023-06-01'}}); return (r.status === 200 || r.status === 429) ? {status: 'verified', details: 'Active Anthropic key'} : r.status === 401 ? {status: 'invalid'} : {status: 'error'} } catch { return {status: 'error'} }
+  try { const r = await fetch('https://api.anthropic.com/v1/models', {signal: AbortSignal.timeout(VERIFY_TIMEOUT_MS), headers: {'x-api-key': s, 'anthropic-version': '2023-06-01'}}); return (r.status === 200 || r.status === 429) ? {status: 'verified', details: 'Active Anthropic key'} : r.status === 401 ? {status: 'invalid'} : {status: 'error'} } catch { return {status: 'error'} }
 })
 
 verifiers.set('sendgrid-key', async (s) => {
-  try { const r = await fetch('https://api.sendgrid.com/v3/scopes', {headers: {Authorization: `Bearer ${s}`}}); return r.status === 200 ? {status: 'verified', details: 'Active SendGrid key'} : (r.status === 401 || r.status === 403) ? {status: 'invalid'} : {status: 'error'} } catch { return {status: 'error'} }
+  try { const r = await fetch('https://api.sendgrid.com/v3/scopes', {signal: AbortSignal.timeout(VERIFY_TIMEOUT_MS), headers: {Authorization: `Bearer ${s}`}}); return r.status === 200 ? {status: 'verified', details: 'Active SendGrid key'} : (r.status === 401 || r.status === 403) ? {status: 'invalid'} : {status: 'error'} } catch { return {status: 'error'} }
 })
 
 function hmacSha256(key: Buffer | string, data: string): Buffer { return createHmac('sha256', key).update(data).digest() }
@@ -194,7 +200,7 @@ export async function verifyAws(accessKeyId: string, secretAccessKey: string): P
     const stringToSign = ['AWS4-HMAC-SHA256', amzDate, credentialScope, sha256(canonicalRequest)].join('\n')
     const kSigning = hmacSha256(hmacSha256(hmacSha256(hmacSha256(`AWS4${secretAccessKey}`, dateStamp), 'us-east-1'), 'sts'), 'aws4_request')
     const signature = createHmac('sha256', kSigning).update(stringToSign).digest('hex')
-    const res = await fetch(`https://${host}`, {method: 'POST', headers: {'Content-Type': 'application/x-www-form-urlencoded', Host: host, 'X-Amz-Date': amzDate, Authorization: `AWS4-HMAC-SHA256 Credential=${accessKeyId}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${signature}`}, body})
+    const res = await fetch(`https://${host}`, {method: 'POST', signal: AbortSignal.timeout(VERIFY_TIMEOUT_MS), headers: {'Content-Type': 'application/x-www-form-urlencoded', Host: host, 'X-Amz-Date': amzDate, Authorization: `AWS4-HMAC-SHA256 Credential=${accessKeyId}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${signature}`}, body})
     const text = await res.text()
     if (res.status === 200) { const arn = text.match(/<Arn>([^<]+)<\/Arn>/)?.[1] ?? 'unknown'; const acct = text.match(/<Account>([^<]+)<\/Account>/)?.[1] ?? 'unknown'; return {status: 'verified', details: `Active (account: ${acct}, arn: ${arn})`} }
     if (res.status === 403 && (text.includes('InvalidClientTokenId') || text.includes('SignatureDoesNotMatch'))) return {status: 'invalid', details: 'Invalid AWS credentials'}
@@ -246,8 +252,13 @@ export async function verifyFindings(findings: Finding[]): Promise<void> {
     }
     const verifier = verifiers.get(f.ruleId)
     if (verifier) {
-      const result = await verifier(f.matchedValue)
+      const key = `${f.ruleId}:${f.matchedValue}`
+      if (!verifyCache.has(key)) verifyCache.set(key, verifier(f.matchedValue))
+      const result = await verifyCache.get(key)!
       f.verified = result.status; f.verificationDetails = result.details
     }
   }
 }
+
+// One check per distinct secret, however many documents repeat it.
+const verifyCache = new Map<string, ReturnType<Verifier>>()

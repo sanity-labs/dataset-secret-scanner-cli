@@ -49,3 +49,39 @@ test('scanDocument reports path, document and masked value', () => {
   assert.equal(finding.fieldPath, 'integrations[0].config.token')
   assert.equal(finding.maskedValue, `${robot.slice(0, 4)}****${robot.slice(-4)}`)
 })
+
+test('slugs and prose do not match provider key rules', () => {
+  const slugs = [
+    'risk-management-for-small-business-owners',
+    'task-ant-colony-behaviour-explained-here-today',
+    'xoxo-gossip-girl-season-recap-2026',
+    'article-news-usa-business-desk-reporter-a-004',
+  ]
+  for (const slug of slugs) assert.deepEqual(ruleIds(slug), [], slug)
+})
+
+test('real-format provider keys still match', () => {
+  const a = (n) => 'aB3dE5gH7j'.repeat(Math.ceil(n / 10)).slice(0, n)
+  assert.deepEqual(ruleIds(`OPENAI_API_KEY=sk-proj-${a(74)}T3BlbkFJ${a(74)}`), ['openai-key'])
+  assert.deepEqual(ruleIds(`sk-${a(20)}T3BlbkFJ${a(20)}`), ['openai-key'])
+  assert.deepEqual(ruleIds(`key: sk-ant-api03-${a(93)}AA`), ['anthropic-key'])
+  assert.deepEqual(ruleIds(`xoxb-1234567890-1234567890123-${a(24)}`), ['slack-token'])
+})
+
+test('AWS and GCP rules ignore base64 blobs and non-secret AWS IDs', () => {
+  const blob = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkAIDAQ7HQ2RX1KM3ZBAIZaGHIjKLmNoPqRsTuVwXyZ0' +
+    'AIDAQ7HQ2RX1KM3ZBA' + 'AKIAQ7HQ2RX1KM3ZBAIZ' + 'AIza' + 'a'.repeat(35) + 'ABCD+/xyz='
+  assert.deepEqual(ruleIds(`<img src="data-${blob}">`), [])
+  assert.deepEqual(ruleIds('user id AIDAQ7HQ2RX1KM3ZBAIZ'), [])
+})
+
+test('AWS access keys and GCP API keys still match in config-like text', () => {
+  assert.deepEqual(ruleIds('aws_access_key_id = AKIAQ7HQ2RX1KM3ZBAIZ'), ['aws-access-key'])
+  assert.deepEqual(ruleIds('"ASIAQ7HQ2RX1KM3ZBAIZ"'), ['aws-access-key'])
+  assert.deepEqual(ruleIds(`GOOGLE_API_KEY=AIza${'b'.repeat(35)}`), ['gcp-api-key'])
+})
+
+test('PostgreSQL URLs match with either scheme', () => {
+  assert.deepEqual(ruleIds('DATABASE_URL=postgres://app:hunter22@db.example.com:5432/app'), ['postgresql-uri'])
+  assert.deepEqual(ruleIds('postgresql://app:hunter22@db.example.com:5432/app'), ['postgresql-uri'])
+})
