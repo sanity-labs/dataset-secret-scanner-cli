@@ -80,3 +80,8 @@ test('AWS access keys and GCP API keys still match in config-like text', () => {
   assert.deepEqual(ruleIds('"ASIAQ7HQ2RX1KM3ZBAIZ"'), ['aws-access-key'])
   assert.deepEqual(ruleIds(`GOOGLE_API_KEY=AIza${'b'.repeat(35)}`), ['gcp-api-key'])
 })
+
+test('PostgreSQL URLs match with either scheme', () => {
+  assert.deepEqual(ruleIds('DATABASE_URL=postgres://app:hunter22@db.example.com:5432/app'), ['postgresql-uri'])
+  assert.deepEqual(ruleIds('postgresql://app:hunter22@db.example.com:5432/app'), ['postgresql-uri'])
+})
