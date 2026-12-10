@@ -20,16 +20,22 @@ jobs:
       - run: npm ci
       - run: npm test
 
+  # Publishes with npm trusted publishing (OIDC). No npm token is set on purpose:
+  # one in the environment would take precedence over OIDC.
   publish:
     needs: build
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+      id-token: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          registry-url: https://registry.npmjs.org
+      - name: Update npm for trusted publishing
+        run: npm install -g npm@latest
       - run: npm ci
       - run: npm test
       - name: Publish package
@@ -40,7 +46,8 @@ jobs:
             npm publish
           fi
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          # npm can't generate provenance for private repositories.
+          NPM_CONFIG_PROVENANCE: ${{ github.event.repository.visibility == 'public' && 'true' || 'false' }}
 
       - name: Create GitHub Release
         run: |
