@@ -84,7 +84,9 @@ function walk(value: unknown, path: string, results: ExtractedString[]): void {
 // ============================================================
 
 export const rules: DetectionRule[] = [
-  {id: 'aws-access-key', name: 'AWS Access Key ID', pattern: /(?:A3T[A-Z0-9]|AKIA|AGPA|AIDA|AROA|AIPA|ANPA|ANVA|ASIA)[A-Z0-9]{16}/, severity: 'critical'},
+  // Only AKIA (long-term) and ASIA (temporary) are access keys; AIDA, AROA and similar are
+  // non-secret user and role IDs. Boundaries keep matches out of base64 blobs.
+  {id: 'aws-access-key', name: 'AWS Access Key ID', pattern: /(?<![A-Za-z0-9+/])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9+/])/, severity: 'critical'},
   {id: 'aws-secret-key', name: 'AWS Secret Access Key', pattern: /(?:aws_secret_access_key|AWS_SECRET_ACCESS_KEY|aws_secret)\s*[=:]\s*['"]?([A-Za-z0-9/+=]{40})['"]?/i, severity: 'critical'},
   {id: 'stripe-live-secret', name: 'Stripe Live Secret Key', pattern: /sk_live_[0-9a-zA-Z]{24,99}/, severity: 'critical'},
   {id: 'stripe-live-restricted', name: 'Stripe Live Restricted Key', pattern: /rk_live_[0-9a-zA-Z]{24,99}/, severity: 'high'},
@@ -92,9 +94,9 @@ export const rules: DetectionRule[] = [
   {id: 'github-oauth', name: 'GitHub OAuth Access Token', pattern: /gho_[a-zA-Z0-9]{36}/, severity: 'high'},
   {id: 'github-app-token', name: 'GitHub App Token', pattern: /(?:ghu|ghs|ghr)_[a-zA-Z0-9]{36}/, severity: 'high'},
   {id: 'github-fine-grained-pat', name: 'GitHub Fine-Grained PAT', pattern: /github_pat_[a-zA-Z0-9]{22}_[a-zA-Z0-9]{59}/, severity: 'high'},
-  {id: 'slack-token', name: 'Slack Token', pattern: /xox[abposr]-[\w-]{10,}/, severity: 'high'},
+  {id: 'slack-token', name: 'Slack Token', pattern: /(?<![A-Za-z0-9])xox[abeprs]-\d+-[0-9A-Za-z-]{10,}/, severity: 'high'},
   {id: 'slack-webhook', name: 'Slack Webhook URL', pattern: /https:\/\/hooks\.slack\.com\/services\/T[A-Z0-9]+\/B[A-Z0-9]+\/[a-zA-Z0-9]+/, severity: 'high'},
-  {id: 'gcp-api-key', name: 'GCP API Key', pattern: /AIza[0-9A-Za-z\-_]{35}/, severity: 'high'},
+  {id: 'gcp-api-key', name: 'GCP API Key', pattern: /(?<![A-Za-z0-9+/_-])AIza[0-9A-Za-z_-]{35}(?![A-Za-z0-9+/_-])/, severity: 'high'},
   {id: 'gcp-service-account', name: 'GCP Service Account Key', pattern: /"type"\s*:\s*"service_account"/, severity: 'critical'},
   {id: 'private-key', name: 'Private Key', pattern: /-----BEGIN\s(?:[A-Z]+\s)?PRIVATE KEY-----/, severity: 'critical'},
   {id: 'mongodb-uri', name: 'MongoDB Connection String', pattern: /mongodb(?:\+srv)?:\/\/[^\s'"]{10,}/, severity: 'critical'},
@@ -105,8 +107,9 @@ export const rules: DetectionRule[] = [
   {id: 'sanity-robot-token', name: 'Sanity Robot Token', pattern: /sk[a-zA-Z0-9]{178}(?![a-zA-Z0-9])/, severity: 'critical'},
   {id: 'sanity-user-token', name: 'Sanity User Token', pattern: /\bsk[a-zA-Z0-9]{78,79}\b/, severity: 'critical'},
   {id: 'sanity-3p-token', name: 'Sanity Third-Party Token', pattern: /\b3sk[a-zA-Z0-9]{78}\b/, severity: 'high'},
-  {id: 'openai-key', name: 'OpenAI API Key', pattern: /sk-[a-zA-Z0-9_-]{20,}/, severity: 'high'},
-  {id: 'anthropic-key', name: 'Anthropic API Key', pattern: /sk-ant-[a-zA-Z0-9_-]{20,}/, severity: 'high'},
+  // OpenAI keys embed T3BlbkFJ (base64 of "OpenAI"), which keeps slugs like `risk-management-...` out.
+  {id: 'openai-key', name: 'OpenAI API Key', pattern: /(?<![A-Za-z0-9_-])sk-(?:(?:proj|svcacct|admin)-)?[A-Za-z0-9_-]{20,}T3BlbkFJ[A-Za-z0-9_-]{20,}/, severity: 'high'},
+  {id: 'anthropic-key', name: 'Anthropic API Key', pattern: /(?<![A-Za-z0-9_-])sk-ant-(?:api|admin)\d{2}-[A-Za-z0-9_-]{80,}/, severity: 'high'},
   {id: 'sendgrid-key', name: 'SendGrid API Key', pattern: /SG\.[a-zA-Z0-9_-]{22}\.[a-zA-Z0-9_-]{43}/, severity: 'high'},
   {id: 'mailgun-key', name: 'Mailgun API Key', pattern: /key-[0-9a-zA-Z]{32}/, severity: 'medium'},
   {id: 'twilio-key', name: 'Twilio API Key', pattern: /SK[0-9a-fA-F]{32}/, severity: 'medium'},
@@ -246,8 +249,13 @@ export async function verifyFindings(findings: Finding[]): Promise<void> {
     }
     const verifier = verifiers.get(f.ruleId)
     if (verifier) {
-      const result = await verifier(f.matchedValue)
+      const key = `${f.ruleId}:${f.matchedValue}`
+      if (!verifyCache.has(key)) verifyCache.set(key, verifier(f.matchedValue))
+      const result = await verifyCache.get(key)!
       f.verified = result.status; f.verificationDetails = result.details
     }
   }
 }
+
+// One check per distinct secret, however many documents repeat it.
+const verifyCache = new Map<string, ReturnType<Verifier>>()

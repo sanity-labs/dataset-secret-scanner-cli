@@ -25,7 +25,7 @@ function fixture() {
 for (const kind of ['ndjson', 'archive']) {
   test(`--file scans ${kind} exports and never prints the raw token`, () => {
     const path = fixture()[kind]
-    const res = spawnSync('node', [cli, '--file', path, '--json'], {encoding: 'utf8'})
+    const res = spawnSync('node', [cli, '--file', path, '--json', '--no-verify'], {encoding: 'utf8'})
     assert.equal(res.status, 1, res.stderr)
     assert.ok(!res.stdout.includes(robot))
     const [result] = JSON.parse(res.stdout)
@@ -39,7 +39,7 @@ for (const kind of ['ndjson', 'archive']) {
 test('exits 0 when clean and 2 without arguments', () => {
   const dir = mkdtempSync(join(tmpdir(), 'scanner-'))
   writeFileSync(join(dir, 'data.ndjson'), JSON.stringify({_id: 'a', _type: 'post', title: 'hello world'}) + '\n')
-  assert.equal(spawnSync('node', [cli, '--file', join(dir, 'data.ndjson')]).status, 0)
+  assert.equal(spawnSync('node', [cli, '--file', join(dir, 'data.ndjson'), '--no-verify']).status, 0)
   assert.equal(spawnSync('node', [cli]).status, 2)
 })
 
