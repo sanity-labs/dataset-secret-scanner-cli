@@ -6,8 +6,6 @@ Scan Sanity datasets for leaked secrets: Sanity robot and user tokens, cloud key
 
 Run it with `npx`. There is nothing to install or add to a project.
 
-> The package is currently published to GitHub Packages, so `npx` only works for people with `@sanity-labs:registry=https://npm.pkg.github.com` in their `.npmrc` and a GitHub token with `read:packages`. Customers need it on the public npm registry.
-
 ```bash
 # Every dataset in a project, using your `sanity login` session or SANITY_AUTH_TOKEN
 npx @sanity-labs/dataset-secret-scanner-cli --project <projectId>
