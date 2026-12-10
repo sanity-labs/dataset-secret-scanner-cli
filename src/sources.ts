@@ -28,8 +28,8 @@ function apiBase(projectId: string): string {
   return `https://${projectId}.${process.env.SANITY_API_HOST || 'api.sanity.io'}/${API_VERSION}`
 }
 
-async function get(url: string, token: string): Promise<Response> {
-  const res = await fetch(url, {headers: {Authorization: `Bearer ${token}`}})
+async function get(url: string, token?: string): Promise<Response> {
+  const res = await fetch(url, token ? {headers: {Authorization: `Bearer ${token}`}} : {})
   if (res.ok) return res
   const body = (await res.text()).slice(0, 300)
   // A 401 means either a dead token ("Session not found") or a live one with no access to the project.
@@ -38,6 +38,9 @@ async function get(url: string, token: string): Promise<Response> {
       'Sanity rejected the token: it is expired or invalid. ' +
         'Run `npx sanity login` again, or check SANITY_AUTH_TOKEN if you set it.',
     )
+  }
+  if (!token && res.status === 401) {
+    throw new Error(`${url} needs a token (401). Run \`npx sanity login\` or set SANITY_AUTH_TOKEN.`)
   }
   if (res.status === 401 || res.status === 403) {
     throw new Error(`The token has no access to ${url} (${res.status}). Use a token with read access to the project.`)
@@ -51,7 +54,8 @@ export async function listDatasets(projectId: string, token: string): Promise<st
   return datasets.map((d) => d.name)
 }
 
-export async function* exportLines(projectId: string, dataset: string, token: string): AsyncGenerator<string> {
+/** Without a token, the export only contains what anyone can read: published documents in public datasets. */
+export async function* exportLines(projectId: string, dataset: string, token?: string): AsyncGenerator<string> {
   const res = await get(`${apiBase(projectId)}/data/export/${encodeURIComponent(dataset)}`, token)
   if (!res.body) throw new Error(`Empty export response for ${dataset}`)
   yield* splitLines(Readable.fromWeb(res.body as import('node:stream/web').ReadableStream))

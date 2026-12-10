@@ -1,6 +1,6 @@
 {
   "name": "@sanity-labs/dataset-secret-scanner-cli",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Scan Sanity datasets for leaked secrets. Results stay local.",
   "repository": {
     "type": "git",

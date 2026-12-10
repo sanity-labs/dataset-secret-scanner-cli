@@ -42,3 +42,9 @@ test('exits 0 when clean and 2 without arguments', () => {
   assert.equal(spawnSync('node', [cli, '--file', join(dir, 'data.ndjson')]).status, 0)
   assert.equal(spawnSync('node', [cli]).status, 2)
 })
+
+test('--anonymous requires --dataset', () => {
+  const res = spawnSync('node', [cli, '--project', 'abc123', '--anonymous'], {encoding: 'utf8'})
+  assert.equal(res.status, 2)
+  assert.match(res.stderr, /--anonymous needs --dataset/)
+})
