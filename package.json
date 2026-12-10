@@ -1,0 +1,31 @@
+{
+  "name": "@sanity-labs/dataset-secret-scanner-cli",
+  "version": "0.1.0",
+  "description": "Scan Sanity datasets for leaked secrets. Results stay local.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sanity-labs/dataset-secret-scanner-cli.git"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "type": "module",
+  "bin": {
+    "dataset-secret-scanner-cli": "dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc",
+    "test": "tsc && node --test test/*.test.mjs",
+    "prepublishOnly": "npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "^25.6.2",
+    "typescript": "^5.8.3"
+  }
+}
