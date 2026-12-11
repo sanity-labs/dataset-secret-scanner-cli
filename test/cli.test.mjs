@@ -1,7 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {execFileSync, spawnSync} from 'node:child_process'
-import {mkdtempSync, mkdirSync, writeFileSync} from 'node:fs'
+import {mkdtempSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {pathToFileURL} from 'node:url'
@@ -73,4 +73,55 @@ test('--anonymous requires --dataset', () => {
   const res = spawnSync('node', [cli, '--project', 'abc123', '--anonymous'], {encoding: 'utf8'})
   assert.equal(res.status, 2)
   assert.match(res.stderr, /--anonymous needs --dataset/)
+})
+
+test('project mode checks Sanity tokens by default and contacts no other provider', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'scanner-'))
+  const live = 'sk' + 'Q9w8E7r6T5'.repeat(18).slice(0, 178)
+  const docs = [
+    {_id: 'a', _type: 't', token: robot},
+    {_id: 'b', _type: 't', token: live},
+    {_id: 'c', _type: 't', gh: 'ghp_' + 'a1B2c3D4e5'.repeat(4).slice(0, 36)},
+  ]
+  const run = (...args) => {
+    const log = join(dir, `log-${args.join('')}`)
+    writeFileSync(log, '')
+    const res = spawnSync('node', ['--import', new URL('./fixtures/mock-fetch.mjs', import.meta.url).pathname, cli, '--project', 'abc123', ...args], {
+      encoding: 'utf8',
+      env: {...process.env, SANITY_AUTH_TOKEN: 'test-token', MOCK_DOCS: JSON.stringify(docs), MOCK_LOG: log, MOCK_LIVE_TOKEN: live},
+    })
+    return {...res, urls: readFileSync(log, 'utf8').trim().split('\n')}
+  }
+
+  const def = run()
+  assert.equal(def.status, 1, def.stderr)
+  assert.deepEqual(def.urls.filter((u) => !u.includes('.api.sanity.io/')), [
+    'https://api.sanity.io/v2021-06-07/users/me',
+    'https://api.sanity.io/v2021-06-07/users/me',
+  ])
+  const lines = def.stdout.split('\n')
+  assert.match(lines.find((l) => l.includes(' b ')), /YES: Active \(Robot\)/)
+  assert.match(lines.find((l) => l.includes(' a ')), /no \(revoked or invalid\)/)
+  assert.match(lines.find((l) => l.includes(' c ')), /not checked \(use --verify\)/)
+  assert.ok(lines.findIndex((l) => l.includes(' b ')) < lines.findIndex((l) => l.includes(' a ')), 'live first')
+  assert.match(def.stdout, /1 live Sanity token/)
+
+  const all = run('--verify')
+  assert.ok(all.urls.includes('https://api.github.com/user'), 'all providers with --verify')
+
+  const none = run('--no-verify')
+  assert.ok(none.urls.every((u) => u.includes('.api.sanity.io/')), 'no live checks with --no-verify')
+  assert.doesNotMatch(none.stdout, /LIVE\?/)
+})
+
+test('unreadable records are reported and a scan with them is not clean', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'scanner-'))
+  const file = join(dir, 'data.ndjson')
+  writeFileSync(file, JSON.stringify({_id: 'a', _type: 'post', title: 'hello world'}) + '\n{"_id": "broken", \n')
+  const res = spawnSync('node', [cli, '--file', file], {encoding: 'utf8'})
+  assert.equal(res.status, 2)
+  assert.match(res.stderr, /1 record\(s\) were not valid JSON/)
+  assert.match(res.stdout, /Incomplete scan: 1 record/)
+  const json = spawnSync('node', [cli, '--file', file, '--json'], {encoding: 'utf8'})
+  assert.equal(JSON.parse(json.stdout)[0].skipped, 1)
 })
