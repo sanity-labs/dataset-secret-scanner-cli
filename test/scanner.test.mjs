@@ -180,3 +180,10 @@ test('generic assignments skip placeholders and prose but keep real-looking valu
   }
   assert.deepEqual(ruleIds('api_key: "3f9a8c7b6d5e4f3a2b1c"'), ['generic-secret-assignment'])
 })
+
+test('maskSecret shows at most four characters at each end', async () => {
+  const {maskSecret} = await import('../dist/rules.js')
+  assert.equal(maskSecret('abc'), '***')
+  assert.equal(maskSecret('abcdefghij'), 'ab****ij')
+  assert.equal(maskSecret('abcdefghijklmnop'), 'abcd****mnop')
+})

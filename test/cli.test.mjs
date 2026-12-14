@@ -125,3 +125,24 @@ test('unreadable records are reported and a scan with them is not clean', () => 
   const json = spawnSync('node', [cli, '--file', file, '--json'], {encoding: 'utf8'})
   assert.equal(JSON.parse(json.stdout)[0].skipped, 1)
 })
+
+test('--project without --dataset scans every dataset in the project', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'scanner-'))
+  const log = join(dir, 'log')
+  writeFileSync(log, '')
+  const res = spawnSync('node', ['--import', new URL('./fixtures/mock-fetch.mjs', import.meta.url).pathname, cli, '--project', 'abc123', '--json', '--no-verify'], {
+    encoding: 'utf8',
+    env: {...process.env, SANITY_AUTH_TOKEN: 'test-token', MOCK_DATASETS: 'production,staging', MOCK_DOCS: JSON.stringify([{_id: 'a', _type: 't', token: robot}]), MOCK_LOG: log},
+  })
+  assert.equal(res.status, 1, res.stderr)
+  assert.deepEqual(JSON.parse(res.stdout).map((r) => [r.source, r.documents, r.findings.length]), [
+    ['abc123/production', 1, 1],
+    ['abc123/staging', 1, 1],
+  ])
+  assert.ok(!res.stdout.includes(robot), 'raw token never printed')
+  assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n'), [
+    'https://abc123.api.sanity.io/v2021-06-07/datasets',
+    'https://abc123.api.sanity.io/v2021-06-07/data/export/production',
+    'https://abc123.api.sanity.io/v2021-06-07/data/export/staging',
+  ])
+})
