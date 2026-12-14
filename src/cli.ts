@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 import {readFileSync} from 'node:fs'
 import {parseArgs} from 'node:util'
-import {hasLiveCheck, scanDocument, verifyFindings, type Finding, type VerifyScope} from './scanner.js'
+import {scanDocument} from './scanner.js'
+import type {Finding} from './types.js'
+import {hasLiveCheck, verifyFindings, type VerifyScope} from './verify.js'
 import {exportLines, fileLines, listDatasets, resolveToken} from './sources.js'
 
 const HELP = `Scan Sanity datasets for leaked secrets. Findings are printed here and never stored.

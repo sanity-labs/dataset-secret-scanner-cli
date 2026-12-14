@@ -1,6 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {runRules, scanDocument} from '../dist/scanner.js'
+import {runRules} from '../dist/rules.js'
+import {scanDocument} from '../dist/scanner.js'
 
 const ALNUM = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
 const fakeToken = (length) => 'sk' + Array.from({length: length - 2}, (_, i) => ALNUM[(i * 7 + 3) % ALNUM.length]).join('')
@@ -87,13 +88,13 @@ test('PostgreSQL URLs match with either scheme', () => {
 })
 
 test('shannonEntropy scores repetition low and randomness high', async () => {
-  const {shannonEntropy} = await import('../dist/scanner.js')
+  const {shannonEntropy} = await import('../dist/entropy.js')
   assert.equal(shannonEntropy('aaaaaaaa'), 0)
   assert.equal(shannonEntropy('abcd'), 2)
 })
 
 test('entropy flags random values only in secret-named fields', async () => {
-  const {highEntropyCandidate} = await import('../dist/scanner.js')
+  const {highEntropyCandidate} = await import('../dist/entropy.js')
   const key = 'q7Ld9xKp2VmZ4tRb8NwY3cHf6JsG'
   const hex = '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b'
   assert.equal(highEntropyCandidate(key, 'settings.apiKey'), key)
@@ -112,7 +113,7 @@ test('entropy is off unless asked for, and never doubles up on rule matches', ()
 })
 
 test('sanity scope leaves other providers unchecked', async () => {
-  const {verifyFindings} = await import('../dist/scanner.js')
+  const {verifyFindings} = await import('../dist/verify.js')
   const findings = scanDocument({_id: 'd', _type: 't', gh: 'ghp_' + 'a1B2c3D4e5'.repeat(4).slice(0, 36)})
   await verifyFindings(findings, 'sanity')
   assert.equal(findings[0].ruleId, 'github-pat')
@@ -144,7 +145,7 @@ test('temporary keys are medium alone and critical next to a session token', () 
 })
 
 test('temporary keys are only checked with their session token, which is signed and sent', async () => {
-  const {verifyFindings} = await import('../dist/scanner.js')
+  const {verifyFindings} = await import('../dist/verify.js')
   const secret = 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY'
   const token = 'IQoJb3JpZ2luX2VjE' + 'aB3dE5gH7j/+'.repeat(12)
   const requests = []
