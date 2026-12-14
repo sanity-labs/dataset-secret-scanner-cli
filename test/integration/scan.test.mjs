@@ -8,6 +8,9 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {datasets, PRIVATE_DATASET, PUBLIC_DATASET, secrets} from './fixture.mjs'
 
+// Pinned: this runs with the token in its environment, so it should never pick up a new release unreviewed.
+const SANITY_CLI = '@sanity/cli@8.41.0'
+
 const projectId = process.env.SANITY_INTEGRATION_PROJECT
 const skip = projectId ? false : 'SANITY_INTEGRATION_PROJECT is not set'
 const cli = new URL('../../dist/cli.js', import.meta.url).pathname
@@ -59,7 +62,7 @@ test('fake Sanity tokens are checked against the real API and reported as not li
 
 test('a real `sanity dataset export` file gives the same results as the API', {skip}, () => {
   const file = join(mkdtempSync(join(tmpdir(), 'export-')), 'export.tar.gz')
-  const exported = spawnSync('npx', ['-y', 'sanity@latest', 'dataset', 'export', PUBLIC_DATASET, file, '--project', projectId, '--no-assets'], {
+  const exported = spawnSync('npx', ['-y', `--package=${SANITY_CLI}`, 'sanity', 'dataset', 'export', PUBLIC_DATASET, file, '--project', projectId, '--no-assets'], {
     encoding: 'utf8',
     timeout: 300_000,
   })

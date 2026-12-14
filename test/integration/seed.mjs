@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Creates the integration datasets and writes the fixture documents, replacing any earlier copies.
 // Usage: SANITY_INTEGRATION_PROJECT=<id> SANITY_AUTH_TOKEN=<token with write access> node test/integration/seed.mjs
-// Without SANITY_AUTH_TOKEN it uses your `sanity login` session.
+// Without SANITY_AUTH_TOKEN it uses your `sanity login` session. Run it locally: CI only gets a read-only token.
 import {resolveToken} from '../../dist/sources.js'
 import {datasets, PUBLIC_DATASET} from './fixture.mjs'
 

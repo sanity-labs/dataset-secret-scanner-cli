@@ -23,4 +23,5 @@ jobs:
       - run: npm run test:integration
         env:
           SANITY_INTEGRATION_PROJECT: ${{ vars.SANITY_INTEGRATION_PROJECT }}
+          # A Viewer robot token: the tests only read. Seeding needs write access and is done locally.
           SANITY_AUTH_TOKEN: ${{ secrets.SANITY_INTEGRATION_TOKEN }}
