@@ -1,0 +1,27 @@
+name: Integration
+
+# Scans the seeded integration project through the real Sanity API. Runs daily so changes on
+# Sanity's side show up, and on demand. See test/integration/seed.mjs for setup.
+on:
+  schedule:
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    if: vars.SANITY_INTEGRATION_PROJECT != ''
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run test:integration
+        env:
+          SANITY_INTEGRATION_PROJECT: ${{ vars.SANITY_INTEGRATION_PROJECT }}
+          # A Viewer robot token: the tests only read. Seeding needs write access and is done locally.
+          SANITY_AUTH_TOKEN: ${{ secrets.SANITY_INTEGRATION_TOKEN }}
